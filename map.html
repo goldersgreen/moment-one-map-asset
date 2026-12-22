@@ -165,12 +165,21 @@
       if (follow) map.setCenter(pos);
     }
 
-    function _applyPolyline(coords) {
+    // stages = [절반, 달성] 점 번호(-1 = 아직). 없으면 종전처럼 주황 한 색.
+    // ⚠️ 옛 앱은 stages 를 보내지 않는다 — 한 색 그리기를 바꾸지 말 것.
+    var stageLines = [];
+    function _applyPolyline(coords, stages) {
       if (!map) return;
       if (routeLine) routeLine.setMap(null);
+      stageLines.forEach(function(l) { l.setMap(null); });
+      stageLines = [];
       if (coords.length < 2) return;
       var path = coords.map(function(c) { return new kakao.maps.LatLng(c.lat, c.lng); });
-      routeLine = new kakao.maps.Polyline({
+      // 구간 색일 때 routeLine 은 흰 테두리 — 화면 맞춤은 늘 이 선(전체 경로)으로 한다.
+      routeLine = new kakao.maps.Polyline(stages ? {
+        path: path, strokeWeight: 10, strokeColor: '#FFFFFF',
+        strokeOpacity: 1, strokeStyle: 'solid', zIndex: 1
+      } : {
         path: path,
         strokeWeight: 5,
         strokeColor: '#FF6B35',
@@ -178,6 +187,21 @@
         strokeStyle: 'solid'
       });
       routeLine.setMap(map);
+      if (stages) {
+        var last = path.length - 1;
+        var goal = stages[1] >= 0 ? Math.min(stages[1], last) : last;
+        var half = stages[0] >= 0 ? Math.min(stages[0], goal) : goal;
+        [[0, half, '#4F7CAC'], [half, goal, '#1E8A7A'], [goal, last, '#FF6B35']]
+          .forEach(function(s) {
+            if (s[1] <= s[0]) return;
+            var l = new kakao.maps.Polyline({
+              path: path.slice(s[0], s[1] + 1), strokeWeight: 6,
+              strokeColor: s[2], strokeOpacity: 1, strokeStyle: 'solid', zIndex: 2
+            });
+            l.setMap(map);
+            stageLines.push(l);
+          });
+      }
       // 화면 맞춤이 미리 요청됐으면(지도 준비 전 fitToPolyline 호출) 지금 적용
       if (pending.fit) { pending.fit = false; _doFit(); }
     }
@@ -323,8 +347,15 @@
 
     window.setPolyline = function(coordsJson) {
       var coords = JSON.parse(coordsJson);
-      if (!map) { pending.polyline = coords; return; }
+      if (!map) { pending.polyline = coords; pending.stages = null; return; }
       _applyPolyline(coords);
+    };
+
+    // 목표 구간별 색 (2026-12-22, 앱 1.1.0+139 부터)
+    window.setStagedPolyline = function(coordsJson, stages) {
+      var coords = JSON.parse(coordsJson);
+      if (!map) { pending.polyline = coords; pending.stages = stages; return; }
+      _applyPolyline(coords, stages);
     };
 
     window.setMarkers = function(markersJson) {
@@ -409,7 +440,7 @@
       };
       map = new kakao.maps.Map(container, options);
       if (pending.location) _applyLocation(pending.location.lat, pending.location.lng, pending.location.follow);
-      if (pending.polyline) _applyPolyline(pending.polyline);
+      if (pending.polyline) _applyPolyline(pending.polyline, pending.stages);
       if (pending.markers)  _applyMarkers(pending.markers);
     }
 
